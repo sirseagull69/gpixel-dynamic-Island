@@ -25,7 +25,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import de.sirseagull.pixelisland.Prefs
-import de.sirseagull.pixelisland.assistant.AssistantEngine
+import de.sirseagull.pixelisland.assistant.Assistant
 import de.sirseagull.pixelisland.ui.IslandRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +41,7 @@ class IslandAccessibilityService : AccessibilityService() {
 
     private var view: ComposeView? = null
     private var owner: OverlayOwner? = null
-    private var engine: AssistantEngine? = null
+    private var params: WindowManager.LayoutParams? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val powerReceiver = object : BroadcastReceiver() {
@@ -63,7 +63,6 @@ class IslandAccessibilityService : AccessibilityService() {
         val cutout: Rect? = wm.currentWindowMetrics.windowInsets.displayCutout
             ?.boundingRects?.firstOrNull { it.top < 200 }
 
-        val eng = AssistantEngine(this).also { engine = it }
         val lo = OverlayOwner().also { owner = it; it.start() }
 
         val cv = ComposeView(this).apply {
@@ -73,9 +72,10 @@ class IslandAccessibilityService : AccessibilityService() {
             setContent {
                 IslandRoot(
                     cutout = cutout,
-                    onMic = { eng.micTapped() },
-                    onCloseAssistant = { eng.dismiss() },
-                    onIdleTap = { eng.start() },
+                    onMic = { Assistant.micTapped(this@IslandAccessibilityService) },
+                    onCloseAssistant = { Assistant.dismiss() },
+                    onIdleTap = { Assistant.request(this@IslandAccessibilityService) },
+                    onFullscreen = { setFullscreen(it) },
                 )
             }
         }
@@ -96,6 +96,7 @@ class IslandAccessibilityService : AccessibilityService() {
         }
         wm.addView(cv, params)
         view = cv
+        this.params = params
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
@@ -103,8 +104,18 @@ class IslandAccessibilityService : AccessibilityService() {
         }
         ContextCompat.registerReceiver(this, powerReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        scope.launch { IslandBus.assistantRequests.collect { eng.start() } }
+        scope.launch { IslandBus.assistantRequests.collect { Assistant.request(this@IslandAccessibilityService) } }
         IslandBus.overlayRunning.value = true
+    }
+
+    private fun setFullscreen(full: Boolean) {
+        val v = view ?: return
+        val p = params ?: return
+        val size = if (full) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
+        if (p.width == size) return
+        p.width = size
+        p.height = size
+        try { getSystemService(WindowManager::class.java).updateViewLayout(v, p) } catch (_: Exception) { }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -124,8 +135,7 @@ class IslandAccessibilityService : AccessibilityService() {
         if (view == null) return
         IslandBus.overlayRunning.value = false
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) { }
-        engine?.destroy()
-        engine = null
+        Assistant.dismiss()
         try { getSystemService(WindowManager::class.java).removeView(view) } catch (_: Exception) { }
         view = null
         owner?.stop()

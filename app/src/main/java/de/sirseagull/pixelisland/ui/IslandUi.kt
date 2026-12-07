@@ -2,7 +2,13 @@ package de.sirseagull.pixelisland.ui
 
 import android.graphics.Rect
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedVisibility
+import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,8 +22,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -101,7 +105,13 @@ fun IslandTheme(content: @Composable () -> Unit) {
 private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, ASSISTANT }
 
 @Composable
-fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit, onIdleTap: () -> Unit) = IslandTheme {
+fun IslandRoot(
+    cutout: Rect?,
+    onMic: () -> Unit,
+    onCloseAssistant: () -> Unit,
+    onIdleTap: () -> Unit,
+    onFullscreen: (Boolean) -> Unit,
+) = IslandTheme {
     val media by IslandBus.media.collectAsState()
     val charging by IslandBus.charging.collectAsState()
     val timer by IslandBus.timer.collectAsState()
@@ -133,9 +143,7 @@ fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit, o
         media != null -> Mode.MEDIA_COMPACT
         else -> Mode.IDLE
     }
-    var lastVisible by remember { mutableStateOf(Mode.MEDIA_COMPACT) }
-    LaunchedEffect(mode) { if (mode != Mode.HIDDEN) lastVisible = mode }
-    val shown = if (mode == Mode.HIDDEN) lastVisible else mode
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val density = LocalDensity.current
     val pillH = 36.dp
@@ -143,29 +151,53 @@ fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit, o
     val holeCenter = with(density) { cutout?.centerY()?.toDp() } ?: 26.dp
     val top = (holeCenter - pillH / 2 + offset.dp).coerceAtLeast(0.dp)
     val wideW = min(LocalConfiguration.current.screenWidthDp.dp - 20.dp, 400.dp)
-    val wide = shown == Mode.MEDIA_EXPANDED || shown == Mode.ASSISTANT
+    val wide = (mode == Mode.MEDIA_EXPANDED || mode == Mode.ASSISTANT) && !landscape
 
-    Box(Modifier.padding(top = top)) {
-        AnimatedVisibility(
-            visible = mode != Mode.HIDDEN,
-            enter = scaleIn(spring(0.6f, Spring.StiffnessMediumLow), initialScale = 0.4f) + fadeIn(),
-            exit = scaleOut(targetScale = 0.4f) + fadeOut(),
-        ) {
-            val corner by animateDpAsState(if (wide) 36.dp else pillH / 2, spring(0.7f), label = "corner")
+    // Ausgeklappt: Fenster bildschirmfüllend (ruckelfrei, Tippen daneben schließt).
+    // Eingeklappt: Fenster nur so groß wie die Pille, damit der Rest bedienbar bleibt.
+    var full by remember { mutableStateOf(false) }
+    LaunchedEffect(wide) {
+        if (wide) { full = true; onFullscreen(true) }
+        else { delay(450); full = false; onFullscreen(false) }
+    }
+    val outer = if (full) {
+        Modifier.fillMaxSize().pointerInput(mode) {
+            detectTapGestures {
+                if (mode == Mode.ASSISTANT) onCloseAssistant() else expanded = false
+            }
+        }
+    } else Modifier
+
+    if (landscape) return@IslandTheme
+
+    Box(outer, contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.padding(top = top)) {
+            val corner by animateDpAsState(if (wide) 36.dp else pillH / 2, spring(0.75f, Spring.StiffnessMediumLow), label = "corner")
             Surface(
                 color = Color.Black,
                 shape = RoundedCornerShape(corner),
-                modifier = Modifier.animateContentSize(spring(0.72f, Spring.StiffnessMediumLow)),
+                modifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
             ) {
-                when (shown) {
-                    Mode.ASSISTANT -> assistant?.let {
-                        AssistantExpanded(it, timer.takeIf { timerActive }, now, wideW, onMic, onCloseAssistant)
+                AnimatedContent(
+                    targetState = mode,
+                    transitionSpec = {
+                        (fadeIn(tween(220, delayMillis = 90)) togetherWith fadeOut(tween(90)))
+                            .using(SizeTransform(clip = true) { _, _ -> spring(0.8f, Spring.StiffnessMediumLow) })
+                    },
+                    label = "island",
+                ) { m ->
+                    when (m) {
+                        Mode.ASSISTANT -> assistant?.let {
+                            AssistantExpanded(it, timer.takeIf { timerActive }, now, wideW, onMic, onCloseAssistant)
+                        } ?: IdlePill(holeW, onIdleTap)
+                        Mode.CHARGING -> charging?.let { ChargingCompact(it.level, holeW) } ?: IdlePill(holeW, onIdleTap)
+                        Mode.MEDIA_EXPANDED -> media?.let { MediaExpanded(it, elapsed, wideW) { expanded = false } }
+                            ?: IdlePill(holeW, onIdleTap)
+                        Mode.TIMER -> timer?.let { TimerCompact(it, now, holeW) } ?: IdlePill(holeW, onIdleTap)
+                        Mode.MEDIA_COMPACT -> media?.let { MediaCompact(it, holeW) { expanded = true } }
+                            ?: IdlePill(holeW, onIdleTap)
+                        Mode.IDLE, Mode.HIDDEN -> IdlePill(holeW, onIdleTap)
                     }
-                    Mode.CHARGING -> charging?.let { ChargingCompact(it.level, holeW) }
-                    Mode.MEDIA_EXPANDED -> media?.let { MediaExpanded(it, elapsed, wideW) { expanded = false } }
-                    Mode.TIMER -> timer?.let { TimerCompact(it, now, holeW) }
-                    Mode.MEDIA_COMPACT -> media?.let { MediaCompact(it, holeW) { expanded = true } }
-                    Mode.IDLE, Mode.HIDDEN -> IdlePill(holeW, onIdleTap)
                 }
             }
         }
