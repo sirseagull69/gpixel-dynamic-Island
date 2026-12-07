@@ -107,7 +107,6 @@ private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING,
 
 @Composable
 fun IslandRoot(
-    cutout: Rect?,
     onMic: () -> Unit,
     onCloseAssistant: () -> Unit,
     onIdleTap: () -> Unit,
@@ -119,6 +118,9 @@ fun IslandRoot(
     val assistant by IslandBus.assistant.collectAsState()
     val ringing by IslandBus.timerRinging.collectAsState()
     val offset by IslandBus.offsetDp.collectAsState()
+    val cutout by IslandBus.cutout.collectAsState()
+    val isLandscape by IslandBus.landscape.collectAsState()
+    val barsVisible by IslandBus.barsVisible.collectAsState()
 
     var expanded by remember { mutableStateOf(false) }
     var timerOpen by remember { mutableStateOf(false) }
@@ -150,7 +152,8 @@ fun IslandRoot(
         media != null -> Mode.MEDIA_COMPACT
         else -> Mode.IDLE
     }
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Querformat oder Vollbild-App (Video, Spiel, Kamera): Pille ausblenden.
+    val landscape = isLandscape || !barsVisible
 
     val density = LocalDensity.current
     val pillH = 36.dp

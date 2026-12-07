@@ -1,6 +1,7 @@
 package de.sirseagull.pixelisland.island
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.media.session.MediaController
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,11 @@ object IslandBus {
     val timerRinging = MutableStateFlow(false)
     val assistant = MutableStateFlow<AssistantInfo?>(null)
     val micLevel = MutableStateFlow(0f)
+
+    /** Lage des Kamera-Lochs (Hochformat), Querformat, und ob die Statusleiste sichtbar ist. */
+    val cutout = MutableStateFlow<Rect?>(null)
+    val landscape = MutableStateFlow(false)
+    val barsVisible = MutableStateFlow(true)
 
     /** Verschiebung der Pille nach oben/unten in dp (Einstellung). */
     val offsetDp = MutableStateFlow(0f)

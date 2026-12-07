@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.BatteryManager
@@ -13,6 +14,8 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -60,8 +63,7 @@ class IslandAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         IslandBus.offsetDp.value = Prefs.offset(this)
         val wm = getSystemService(WindowManager::class.java)
-        val cutout: Rect? = wm.currentWindowMetrics.windowInsets.displayCutout
-            ?.boundingRects?.firstOrNull { it.top < 200 }
+        updateGeometry()
 
         val lo = OverlayOwner().also { owner = it; it.start() }
 
@@ -71,7 +73,6 @@ class IslandAccessibilityService : AccessibilityService() {
             setViewTreeSavedStateRegistryOwner(lo)
             setContent {
                 IslandRoot(
-                    cutout = cutout,
                     onMic = { Assistant.micTapped(this@IslandAccessibilityService) },
                     onCloseAssistant = { Assistant.dismiss() },
                     onIdleTap = { Assistant.request(this@IslandAccessibilityService) },
@@ -94,6 +95,10 @@ class IslandAccessibilityService : AccessibilityService() {
             setFitInsetsTypes(0)
             title = "PixelIsland"
         }
+        ViewCompat.setOnApplyWindowInsetsListener(cv) { _, insets ->
+            IslandBus.barsVisible.value = insets.isVisible(WindowInsetsCompat.Type.statusBars())
+            insets
+        }
         wm.addView(cv, params)
         view = cv
         this.params = params
@@ -106,6 +111,23 @@ class IslandAccessibilityService : AccessibilityService() {
 
         scope.launch { IslandBus.assistantRequests.collect { Assistant.request(this@IslandAccessibilityService) } }
         IslandBus.overlayRunning.value = true
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateGeometry()
+    }
+
+    /** Querformat erkennen und im Hochformat die Lage des Kamera-Lochs merken. */
+    private fun updateGeometry() {
+        val m = getSystemService(WindowManager::class.java).currentWindowMetrics
+        val landscape = m.bounds.width() > m.bounds.height()
+        IslandBus.landscape.value = landscape
+        if (!landscape) {
+            m.windowInsets.displayCutout?.boundingRects
+                ?.firstOrNull { it.top < m.bounds.height() / 10 }
+                ?.let { IslandBus.cutout.value = Rect(it) }
+        }
     }
 
     private fun setFullscreen(full: Boolean) {
