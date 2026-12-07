@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="de.sirseagull.pixelisland.assistant.StubRecognitionService"
+    android:sessionService="de.sirseagull.pixelisland.assistant.AssistantSessionService"
+    android:settingsActivity="de.sirseagull.pixelisland.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />
