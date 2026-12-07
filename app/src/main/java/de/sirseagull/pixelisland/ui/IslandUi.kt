@@ -102,7 +102,7 @@ fun IslandTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = dynamicDarkColorScheme(LocalContext.current), content = content)
 }
 
-private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, ASSISTANT }
+private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, TIMER_EXPANDED, ASSISTANT }
 
 @Composable
 fun IslandRoot(
@@ -119,6 +119,7 @@ fun IslandRoot(
     val offset by IslandBus.offsetDp.collectAsState()
 
     var expanded by remember { mutableStateOf(false) }
+    var timerOpen by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var elapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) {
@@ -134,11 +135,14 @@ fun IslandRoot(
     LaunchedEffect(timerActive) { if (!timerActive) IslandBus.timer.value = null }
     LaunchedEffect(media == null) { if (media == null) expanded = false }
     LaunchedEffect(expanded) { if (expanded) { delay(12_000); expanded = false } }
+    LaunchedEffect(timerOpen) { if (timerOpen) { delay(10_000); timerOpen = false } }
+    LaunchedEffect(timerActive) { if (!timerActive) timerOpen = false }
 
     val mode = when {
         assistant != null -> Mode.ASSISTANT
         chargingVisible -> Mode.CHARGING
         media != null && expanded -> Mode.MEDIA_EXPANDED
+        timerActive && timerOpen -> Mode.TIMER_EXPANDED
         timerActive -> Mode.TIMER
         media != null -> Mode.MEDIA_COMPACT
         else -> Mode.IDLE
@@ -151,7 +155,7 @@ fun IslandRoot(
     val holeCenter = with(density) { cutout?.centerY()?.toDp() } ?: 26.dp
     val top = (holeCenter - pillH / 2 + offset.dp).coerceAtLeast(0.dp)
     val wideW = min(LocalConfiguration.current.screenWidthDp.dp - 20.dp, 400.dp)
-    val wide = (mode == Mode.MEDIA_EXPANDED || mode == Mode.ASSISTANT) && !landscape
+    val wide = (mode == Mode.MEDIA_EXPANDED || mode == Mode.ASSISTANT || mode == Mode.TIMER_EXPANDED) && !landscape
 
     // Ausgeklappt: Fenster bildschirmfüllend (ruckelfrei, Tippen daneben schließt).
     // Eingeklappt: Fenster nur so groß wie die Pille, damit der Rest bedienbar bleibt.
@@ -163,7 +167,7 @@ fun IslandRoot(
     val outer = if (full) {
         Modifier.fillMaxSize().pointerInput(mode) {
             detectTapGestures {
-                if (mode == Mode.ASSISTANT) onCloseAssistant() else expanded = false
+                if (mode == Mode.ASSISTANT) onCloseAssistant() else { expanded = false; timerOpen = false }
             }
         }
     } else Modifier
@@ -193,7 +197,9 @@ fun IslandRoot(
                         Mode.CHARGING -> charging?.let { ChargingCompact(it.level, holeW) } ?: IdlePill(holeW, onIdleTap)
                         Mode.MEDIA_EXPANDED -> media?.let { MediaExpanded(it, elapsed, wideW) { expanded = false } }
                             ?: IdlePill(holeW, onIdleTap)
-                        Mode.TIMER -> timer?.let { TimerCompact(it, now, holeW) } ?: IdlePill(holeW, onIdleTap)
+                        Mode.TIMER -> timer?.let { TimerCompact(it, now, holeW) { timerOpen = true } } ?: IdlePill(holeW, onIdleTap)
+                        Mode.TIMER_EXPANDED -> timer?.let { TimerExpanded(it, now, wideW, onClose = { timerOpen = false }) }
+                            ?: IdlePill(holeW, onIdleTap)
                         Mode.MEDIA_COMPACT -> media?.let { MediaCompact(it, holeW) { expanded = true } }
                             ?: IdlePill(holeW, onIdleTap)
                         Mode.IDLE, Mode.HIDDEN -> IdlePill(holeW, onIdleTap)
@@ -215,12 +221,12 @@ private fun CompactPill(
 ) {
     val click = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
     Row(
-        click.height(36.dp).padding(horizontal = 6.dp),
+        click.height(36.dp).padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterStart) { left() }
-        Spacer(Modifier.width(holeW + 16.dp))
-        Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) { right() }
+        Box(Modifier.width(62.dp), contentAlignment = Alignment.CenterStart) { left() }
+        Spacer(Modifier.width(holeW + 12.dp))
+        Box(Modifier.width(62.dp), contentAlignment = Alignment.CenterEnd) { right() }
     }
 }
 
@@ -256,7 +262,7 @@ private fun Ring(fraction: Float, color: Color, size: Dp = 20.dp, stroke: Dp = 3
 
 @Composable
 private fun ValueText(text: String, color: Color) {
-    Text(text, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
 }
 
 @Composable
@@ -272,19 +278,19 @@ private fun ChargingCompact(level: Int, holeW: Dp) {
     val cs = MaterialTheme.colorScheme
     CompactPill(holeW, left = { TonalDot(Icons.Rounded.Bolt, cs.tertiaryContainer, cs.onTertiaryContainer) }, right = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ValueText("$level %", cs.tertiary)
-            Ring(level / 100f, cs.tertiary)
+            ValueText("$level%", cs.tertiary)
+            Ring(level / 100f, cs.tertiary, 18.dp, 3.dp)
         }
     })
 }
 
 @Composable
-private fun TimerCompact(t: TimerInfo, now: Long, holeW: Dp) {
+private fun TimerCompact(t: TimerInfo, now: Long, holeW: Dp, onClick: () -> Unit) {
     val left = (t.end - now).coerceAtLeast(0)
-    CompactPill(holeW, left = { TonalDot(Icons.Rounded.Timer, TimerContainer, Color(0xFFFFDCC2)) }, right = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    CompactPill(holeW, onClick, left = { TonalDot(Icons.Rounded.Timer, TimerContainer, Color(0xFFFFDCC2)) }, right = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             ValueText(fmt(left + 999), TimerColor)
-            Ring(left.toFloat() / t.totalMs, TimerColor)
+            Ring(left.toFloat() / t.totalMs, TimerColor, 18.dp, 3.dp)
         }
     })
 }
@@ -554,6 +560,51 @@ private fun ThinkingLines() {
                 Modifier.fillMaxWidth(w).height(12.dp).graphicsLayer { alpha = a }
                     .clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)
             )
+        }
+    }
+}
+
+@Composable
+private fun TimerExpanded(t: TimerInfo, now: Long, width: Dp, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    Column(
+        Modifier.width(width).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.height(28.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainer)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Timer", color = TimerColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.size(48.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainer)
+                    .clickable(role = Role.Button, onClickLabel = "Einklappen", onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.KeyboardArrowUp, "Einklappen", tint = cs.onSurfaceVariant) }
+        }
+        TimerCardView(t, now)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh)
+                    .clickable(role = Role.Button) {
+                        onClose()
+                        try {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_TIMERS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) { }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Text("In Uhr-App öffnen", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            Box(
+                Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(TimerContainer)
+                    .clickable(role = Role.Button) { IslandBus.timer.value = null },
+                contentAlignment = Alignment.Center,
+            ) { Text("Ausblenden", color = Color(0xFFFFDCC2), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
         }
     }
 }
