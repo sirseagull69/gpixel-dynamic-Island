@@ -21,20 +21,26 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Schlüssel aus Secret holen
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      - name: Festen Schlüssel aus dem Zwischenspeicher holen
+        uses: actions/cache@v4
+        with:
+          path: ~/.island-key
+          key: island-signing-key-v1
+
+      - name: Schlüssel bereitstellen (beim ersten Mal erzeugen)
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/island.jks"
-            echo "ISLAND_KEYSTORE=$RUNNER_TEMP/island.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::Secret KEYSTORE_B64 fehlt – Build wird mit Zufallsschlüssel signiert"
+          mkdir -p ~/.island-key
+          if [ ! -f ~/.island-key/island.jks ]; then
+            PW=$(openssl rand -hex 16)
+            echo "$PW" > ~/.island-key/pw
+            keytool -genkeypair -keystore ~/.island-key/island.jks -storepass "$PW" -keypass "$PW" \
+              -alias island -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Pixel Island"
           fi
+          echo "::add-mask::$(cat ~/.island-key/pw)"
+          echo "ISLAND_KEYSTORE=$HOME/.island-key/island.jks" >> "$GITHUB_ENV"
+          echo "ISLAND_KEY_PASSWORD=$(cat ~/.island-key/pw)" >> "$GITHUB_ENV"
 
       - name: APK bauen
-        env:
-          ISLAND_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
