@@ -12,8 +12,8 @@ android {
         applicationId = "de.sirseagull.pixelisland"
         minSdk = 31
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
 
     val keyFile = System.getenv("ISLAND_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }

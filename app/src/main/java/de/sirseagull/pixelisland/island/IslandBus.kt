@@ -10,6 +10,7 @@ object IslandBus {
     val media = MutableStateFlow<MediaInfo?>(null)
     val charging = MutableStateFlow<ChargeInfo?>(null)
     val timer = MutableStateFlow<TimerInfo?>(null)
+    val timerRinging = MutableStateFlow(false)
     val assistant = MutableStateFlow<AssistantInfo?>(null)
     val micLevel = MutableStateFlow(0f)
 

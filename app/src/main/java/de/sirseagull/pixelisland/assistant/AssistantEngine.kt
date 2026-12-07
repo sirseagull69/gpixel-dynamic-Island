@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.AlarmClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
@@ -18,7 +17,7 @@ import androidx.core.content.ContextCompat
 import de.sirseagull.pixelisland.island.AssistantInfo
 import de.sirseagull.pixelisland.island.IslandBus
 import de.sirseagull.pixelisland.island.Phase
-import de.sirseagull.pixelisland.island.TimerInfo
+import de.sirseagull.pixelisland.island.TimerController
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -257,12 +256,11 @@ object Commands {
     fun run(ctx: Context, text: String): String {
         val t = text.lowercase(Locale.GERMAN)
         if (("stopp" in t || "abbrechen" in t || "lösch" in t) && "timer" in t) {
-            IslandBus.timer.value = null
-            return "Timer in der Pille ausgeblendet. Den Wecker-Timer stoppst du in der Uhr-App."
+            TimerController.cancel(ctx)
+            return "Timer gestoppt."
         }
         parseTimerSeconds(t)?.let { secs ->
-            setTimer(ctx, secs)
-            IslandBus.timer.value = TimerInfo(System.currentTimeMillis() + secs * 1000L, secs * 1000L)
+            TimerController.start(ctx, secs * 1000L)
             return "Läuft! Ich sag Bescheid – bis dahin siehst du die Restzeit oben in der Pille."
         }
         if ("wie spät" in t || "uhrzeit" in t) {
@@ -284,15 +282,5 @@ object Commands {
             unit.startsWith("stu") -> n * 3600
             else -> n * 60
         }.takeIf { it > 0 }
-    }
-
-    private fun setTimer(ctx: Context, secs: Int) {
-        val i = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-            putExtra(AlarmClock.EXTRA_LENGTH, secs)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            putExtra(AlarmClock.EXTRA_MESSAGE, "Pixel Island")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try { ctx.startActivity(i) } catch (_: Exception) { }
     }
 }

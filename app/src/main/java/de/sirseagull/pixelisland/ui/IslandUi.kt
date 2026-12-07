@@ -91,6 +91,7 @@ import de.sirseagull.pixelisland.island.IslandBus
 import de.sirseagull.pixelisland.island.MediaInfo
 import de.sirseagull.pixelisland.island.Phase
 import de.sirseagull.pixelisland.island.TimerInfo
+import de.sirseagull.pixelisland.island.TimerController
 import kotlinx.coroutines.delay
 
 private val TimerColor = Color(0xFFFFB77C)
@@ -102,7 +103,7 @@ fun IslandTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = dynamicDarkColorScheme(LocalContext.current), content = content)
 }
 
-private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, TIMER_EXPANDED, ASSISTANT }
+private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, TIMER_EXPANDED, RINGING, ASSISTANT }
 
 @Composable
 fun IslandRoot(
@@ -116,6 +117,7 @@ fun IslandRoot(
     val charging by IslandBus.charging.collectAsState()
     val timer by IslandBus.timer.collectAsState()
     val assistant by IslandBus.assistant.collectAsState()
+    val ringing by IslandBus.timerRinging.collectAsState()
     val offset by IslandBus.offsetDp.collectAsState()
 
     var expanded by remember { mutableStateOf(false) }
@@ -140,6 +142,7 @@ fun IslandRoot(
 
     val mode = when {
         assistant != null -> Mode.ASSISTANT
+        ringing -> Mode.RINGING
         chargingVisible -> Mode.CHARGING
         media != null && expanded -> Mode.MEDIA_EXPANDED
         timerActive && timerOpen -> Mode.TIMER_EXPANDED
@@ -155,7 +158,7 @@ fun IslandRoot(
     val holeCenter = with(density) { cutout?.centerY()?.toDp() } ?: 26.dp
     val top = (holeCenter - pillH / 2 + offset.dp).coerceAtLeast(0.dp)
     val wideW = min(LocalConfiguration.current.screenWidthDp.dp - 20.dp, 400.dp)
-    val wide = (mode == Mode.MEDIA_EXPANDED || mode == Mode.ASSISTANT || mode == Mode.TIMER_EXPANDED) && !landscape
+    val wide = (mode == Mode.MEDIA_EXPANDED || mode == Mode.ASSISTANT || mode == Mode.TIMER_EXPANDED || mode == Mode.RINGING) && !landscape
 
     // Ausgeklappt: Fenster bildschirmfüllend (ruckelfrei, Tippen daneben schließt).
     // Eingeklappt: Fenster nur so groß wie die Pille, damit der Rest bedienbar bleibt.
@@ -167,7 +170,11 @@ fun IslandRoot(
     val outer = if (full) {
         Modifier.fillMaxSize().pointerInput(mode) {
             detectTapGestures {
-                if (mode == Mode.ASSISTANT) onCloseAssistant() else { expanded = false; timerOpen = false }
+                when (mode) {
+                    Mode.ASSISTANT -> onCloseAssistant()
+                    Mode.RINGING -> TimerController.stopRinging()
+                    else -> { expanded = false; timerOpen = false }
+                }
             }
         }
     } else Modifier
@@ -202,6 +209,7 @@ fun IslandRoot(
                             ?: IdlePill(holeW, onIdleTap)
                         Mode.MEDIA_COMPACT -> media?.let { MediaCompact(it, holeW) { expanded = true } }
                             ?: IdlePill(holeW, onIdleTap)
+                        Mode.RINGING -> RingingCard(wideW)
                         Mode.IDLE, Mode.HIDDEN -> IdlePill(holeW, onIdleTap)
                     }
                 }
@@ -589,23 +597,43 @@ private fun TimerExpanded(t: TimerInfo, now: Long, width: Dp, onClose: () -> Uni
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh)
-                    .clickable(role = Role.Button) {
-                        onClose()
-                        try {
-                            ctx.startActivity(
-                                android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_TIMERS)
-                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        } catch (_: Exception) { }
-                    },
+                    .clickable(role = Role.Button) { TimerController.add(ctx, 60_000) },
                 contentAlignment = Alignment.Center,
-            ) { Text("In Uhr-App öffnen", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            ) { Text("+1 Minute", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
             Box(
                 Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(TimerContainer)
-                    .clickable(role = Role.Button) { IslandBus.timer.value = null },
+                    .clickable(role = Role.Button) { TimerController.cancel(ctx); onClose() },
                 contentAlignment = Alignment.Center,
-            ) { Text("Ausblenden", color = Color(0xFFFFDCC2), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            ) { Text("Stoppen", color = Color(0xFFFFDCC2), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
         }
+    }
+}
+
+@Composable
+private fun RingingCard(width: Dp) {
+    val pulse by rememberInfiniteTransition(label = "ring").animateFloat(
+        0.9f, 1.1f, infiniteRepeatable(tween(450), RepeatMode.Reverse), label = "p",
+    )
+    Row(
+        Modifier.width(width).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            Modifier.size(52.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }
+                .clip(Sunny8).background(TimerColor),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Timer, null, tint = Color(0xFF4A2800), modifier = Modifier.size(26.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text("Timer ist um!", color = Color(0xFFFFDCC2), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("Antippen zum Stoppen", color = Color(0xFFE9C3A6), fontSize = 13.sp)
+        }
+        Box(
+            Modifier.height(52.dp).clip(RoundedCornerShape(18.dp)).background(TimerColor)
+                .clickable(role = Role.Button) { TimerController.stopRinging() }
+                .padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Stopp", color = Color(0xFF4A2800), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
