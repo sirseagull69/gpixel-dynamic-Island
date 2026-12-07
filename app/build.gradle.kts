@@ -12,14 +12,26 @@ android {
         applicationId = "de.sirseagull.pixelisland"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
+    }
+
+    val keyFile = System.getenv("ISLAND_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (keyFile != null) {
+            create("fest") {
+                storeFile = keyFile
+                storePassword = System.getenv("ISLAND_KEY_PASSWORD")
+                keyAlias = "island"
+                keyPassword = System.getenv("ISLAND_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("fest") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

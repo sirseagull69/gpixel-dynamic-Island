@@ -21,7 +21,20 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Schlüssel aus Secret holen
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/island.jks"
+            echo "ISLAND_KEYSTORE=$RUNNER_TEMP/island.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret KEYSTORE_B64 fehlt – Build wird mit Zufallsschlüssel signiert"
+          fi
+
       - name: APK bauen
+        env:
+          ISLAND_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
