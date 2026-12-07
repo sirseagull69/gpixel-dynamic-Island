@@ -145,8 +145,10 @@ private fun SetupScreen() {
             }
         }
         Text(
-            "Tipp: Musik starten → Pille erscheint. Antippen klappt sie auf. " +
-                "„Stell einen Timer auf 5 Minuten“ funktioniert schon, der Rest kommt mit Origami.",
+            "So bedienst du sie: Die kleine Pille ums Kamera-Loch antippen → Assistent. " +
+                "Läuft Musik, zeigt die Pille Cover und Balken – antippen klappt sie auf. " +
+                "Power-Knopf lang drücken startet den Assistenten auch (Schritt 4). " +
+                "„Stell einen Timer auf 5 Minuten“ und „Wie spät ist es?“ gehen schon, der Rest kommt mit Origami.",
             color = cs.outline, fontSize = 13.sp,
         )
     }

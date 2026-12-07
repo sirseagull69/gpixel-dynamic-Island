@@ -75,6 +75,7 @@ class IslandAccessibilityService : AccessibilityService() {
                     cutout = cutout,
                     onMic = { eng.micTapped() },
                     onCloseAssistant = { eng.dismiss() },
+                    onIdleTap = { eng.start() },
                 )
             }
         }

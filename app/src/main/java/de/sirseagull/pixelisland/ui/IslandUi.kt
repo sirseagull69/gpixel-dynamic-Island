@@ -98,10 +98,10 @@ fun IslandTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = dynamicDarkColorScheme(LocalContext.current), content = content)
 }
 
-private enum class Mode { HIDDEN, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, ASSISTANT }
+private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, CHARGING, TIMER, ASSISTANT }
 
 @Composable
-fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit) = IslandTheme {
+fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit, onIdleTap: () -> Unit) = IslandTheme {
     val media by IslandBus.media.collectAsState()
     val charging by IslandBus.charging.collectAsState()
     val timer by IslandBus.timer.collectAsState()
@@ -131,7 +131,7 @@ fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit) =
         media != null && expanded -> Mode.MEDIA_EXPANDED
         timerActive -> Mode.TIMER
         media != null -> Mode.MEDIA_COMPACT
-        else -> Mode.HIDDEN
+        else -> Mode.IDLE
     }
     var lastVisible by remember { mutableStateOf(Mode.MEDIA_COMPACT) }
     LaunchedEffect(mode) { if (mode != Mode.HIDDEN) lastVisible = mode }
@@ -164,7 +164,8 @@ fun IslandRoot(cutout: Rect?, onMic: () -> Unit, onCloseAssistant: () -> Unit) =
                     Mode.CHARGING -> charging?.let { ChargingCompact(it.level, holeW) }
                     Mode.MEDIA_EXPANDED -> media?.let { MediaExpanded(it, elapsed, wideW) { expanded = false } }
                     Mode.TIMER -> timer?.let { TimerCompact(it, now, holeW) }
-                    Mode.MEDIA_COMPACT, Mode.HIDDEN -> media?.let { MediaCompact(it, holeW) { expanded = true } }
+                    Mode.MEDIA_COMPACT -> media?.let { MediaCompact(it, holeW) { expanded = true } }
+                    Mode.IDLE, Mode.HIDDEN -> IdlePill(holeW, onIdleTap)
                 }
             }
         }
@@ -189,6 +190,15 @@ private fun CompactPill(
         Spacer(Modifier.width(holeW + 16.dp))
         Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) { right() }
     }
+}
+
+/** Ruhe: schmale Pille ums Kamera-Loch. Antippen startet den Assistenten. */
+@Composable
+private fun IdlePill(holeW: Dp, onClick: () -> Unit) {
+    Box(
+        Modifier.width(holeW + 44.dp).height(36.dp)
+            .clickable(role = Role.Button, onClickLabel = "Assistent starten", onClick = onClick)
+    )
 }
 
 @Composable

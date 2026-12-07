@@ -29,6 +29,17 @@ class AssistantEngine(private val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val closer = Runnable { dismiss() }
 
+    /** Wer die Sprache erkennt: erst auf dem Gerät, dann die Google-Dienste der Reihe nach. */
+    private sealed class Rec {
+        object OnDevice : Rec()
+        data class Service(val comp: ComponentName) : Rec()
+    }
+
+    private var candidates: List<Rec> = emptyList()
+    private var index = 0
+    private var gotSpeech = false
+    private var preferred: Rec? = null
+
     fun start() {
         main.removeCallbacks(closer)
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
@@ -38,19 +49,47 @@ class AssistantEngine(private val ctx: Context) {
             closeLater(5000)
             return
         }
+        val list = mutableListOf<Rec>()
+        preferred?.let { list += it }
+        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) list += Rec.OnDevice
+        findRecognizers().forEach { list += Rec.Service(it) }
+        candidates = list.distinct()
+        index = 0
+        IslandBus.assistant.value = AssistantInfo(Phase.LISTENING)
+        listenWith(index)
+    }
+
+    private fun listenWith(i: Int) {
         recognizer?.destroy()
-        val comp = findRecognizer()
-        val sr = if (comp != null) SpeechRecognizer.createSpeechRecognizer(ctx, comp)
-        else SpeechRecognizer.createSpeechRecognizer(ctx)
+        recognizer = null
+        gotSpeech = false
+        val rec = candidates.getOrNull(i)
+        val sr = try {
+            when (rec) {
+                Rec.OnDevice -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                is Rec.Service -> SpeechRecognizer.createSpeechRecognizer(ctx, rec.comp)
+                null -> SpeechRecognizer.createSpeechRecognizer(ctx)
+            }
+        } catch (e: Exception) {
+            if (i + 1 < candidates.size) { index = i + 1; listenWith(index) } else fail("Keine Spracherkennung gefunden.")
+            return
+        }
         recognizer = sr
         sr.setRecognitionListener(listener)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
         }
         show(Phase.LISTENING)
         sr.startListening(intent)
+    }
+
+    private fun fail(text: String) {
+        IslandBus.micLevel.value = 0f
+        show(Phase.ERROR, answer = text)
+        closeLater(4500)
     }
 
     /** Mikro-Knopf in der Pille: fertig gesprochen bzw. nochmal fragen. */
@@ -75,15 +114,14 @@ class AssistantEngine(private val ctx: Context) {
         recognizer = null
     }
 
-    /** Unser eigener Stub ist nach der Assistenten-Wahl Standard – also Google gezielt nehmen. */
-    private fun findRecognizer(): ComponentName? {
-        val all = ctx.packageManager
+    /** Unser eigener Stub ist nach der Assistenten-Wahl Standard – also die Google-Dienste gezielt nehmen. */
+    private fun findRecognizers(): List<ComponentName> {
+        val order = listOf("com.google.android.tts", "com.google.android.as", "com.google.android.googlequicksearchbox")
+        return ctx.packageManager
             .queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
             .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
             .filter { it.packageName != ctx.packageName }
-        return all.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
-            ?: all.firstOrNull { it.packageName.startsWith("com.google") }
-            ?: all.firstOrNull()
+            .sortedBy { order.indexOf(it.packageName).let { i -> if (i < 0) 99 else i } }
     }
 
     private fun show(phase: Phase, transcript: String? = null, answer: String = "") {
@@ -98,7 +136,10 @@ class AssistantEngine(private val ctx: Context) {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() {
+            gotSpeech = true
+            preferred = candidates.getOrNull(index)
+        }
         override fun onRmsChanged(rmsdB: Float) {
             IslandBus.micLevel.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
         }
@@ -109,18 +150,29 @@ class AssistantEngine(private val ctx: Context) {
         }
         override fun onError(error: Int) {
             IslandBus.micLevel.value = 0f
-            val text = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Ich hab nichts verstanden."
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Kein Netz für die Spracherkennung."
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mikrofon-Erlaubnis fehlt."
-                else -> "Spracherkennung hat nicht geklappt (Fehler $error)."
+            val retry = error in setOf(
+                SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
+            )
+            if (retry && !gotSpeech && index + 1 < candidates.size) {
+                index++
+                main.post { listenWith(index) }
+                return
             }
-            show(Phase.ERROR, answer = text)
-            closeLater(4000)
+            fail(
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Ich hab nichts verstanden."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Kein Netz für die Spracherkennung."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mikrofon-Erlaubnis fehlt."
+                    else -> "Spracherkennung hat nicht geklappt (Fehler $error)."
+                }
+            )
         }
         override fun onResults(results: Bundle?) {
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            if (text.isBlank()) return onError(SpeechRecognizer.ERROR_NO_MATCH)
+            if (text.isBlank()) return fail("Ich hab nichts verstanden.")
+            preferred = candidates.getOrNull(index)
             show(Phase.THINKING, transcript = text)
             main.postDelayed({
                 show(Phase.ANSWER, transcript = text, answer = Commands.run(ctx, text))
@@ -129,7 +181,11 @@ class AssistantEngine(private val ctx: Context) {
         }
         override fun onPartialResults(partialResults: Bundle?) {
             val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!text.isNullOrBlank()) show(Phase.LISTENING, transcript = text)
+            if (!text.isNullOrBlank()) {
+                gotSpeech = true
+                preferred = candidates.getOrNull(index)
+                show(Phase.LISTENING, transcript = text)
+            }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
